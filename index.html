@@ -101,6 +101,15 @@ input::placeholder,textarea::placeholder{color:var(--dim);}
 select option{background:#112e2e;color:var(--cream);}
 textarea{resize:vertical;min-height:55px;}
 .modal-footer{display:flex;gap:8px;justify-content:flex-end;margin-top:20px;padding-top:16px;border-top:1px solid var(--border);}
+.finance-list{display:grid;gap:10px;margin-top:12px;}
+.finance-card{padding:12px;background:rgba(255,255,255,0.035);border:1px solid var(--border);border-radius:9px;}
+.finance-card-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;}
+.finance-title{font-weight:600;color:var(--cream);font-size:13px;}
+.finance-meta,.finance-status{font-size:11px;color:var(--muted);margin-top:5px;line-height:1.5;}
+.finance-status.error{color:var(--danger);}
+.finance-status.success{color:var(--active);}
+.finance-link{display:inline-block;margin-top:8px;color:var(--gs);font-size:11px;font-weight:600;}
+.finance-association{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:end;margin-top:12px;}
 
 .saving-spinner{display:inline-block;width:14px;height:14px;border:2px solid rgba(111,174,125,0.3);border-top-color:var(--gl);border-radius:50%;animation:spin 0.7s linear infinite;vertical-align:middle;margin-right:6px;}
 @keyframes spin{to{transform:rotate(360deg);}}
@@ -114,6 +123,7 @@ textarea{resize:vertical;min-height:55px;}
   .table-wrap{padding:12px 10px 30px;}
   .modal{padding:18px;}
   .row2{grid-template-columns:1fr;}
+  .finance-association{grid-template-columns:1fr;}
   .sync-bar{padding:8px 16px;}
 }
 ::-webkit-scrollbar{width:4px;}
@@ -173,6 +183,13 @@ textarea{resize:vertical;min-height:55px;}
     <option value="Project">Project/Consulting</option>
     <option value="Both">Both</option>
   </select>
+  <select class="filter-select" id="filter-lead-classification" onchange="renderTable()">
+    <option value="">All Lead Classifications</option>
+    <option value="Proposal">Proposal</option>
+    <option value="Negotiation">Negotiation</option>
+    <option value="Won">Won</option>
+    <option value="Lost">Lost</option>
+  </select>
   <select class="filter-select" id="sort-by" onchange="renderTable()">
     <option value="newest">Newest First</option>
     <option value="oldest">Oldest First</option>
@@ -186,7 +203,7 @@ textarea{resize:vertical;min-height:55px;}
     <thead>
       <tr>
         <th>Client</th><th>Contact</th><th>Type</th><th>Status</th>
-        <th>Project / Vehicle</th><th>Revenue (KES)</th><th>Last Contact</th><th>Actions</th>
+        <th>Project / Vehicle</th><th>Lead Classification</th><th>Revenue (KES)</th><th>Last Contact</th><th>Actions</th>
       </tr>
     </thead>
     <tbody id="client-tbody"></tbody>
@@ -199,6 +216,34 @@ textarea{resize:vertical;min-height:55px;}
 </div>
 
 <!-- ADD/EDIT MODAL -->
+<div class="overlay" id="client-detail-modal">
+  <div class="modal">
+    <div class="modal-header">
+      <div class="modal-title" id="client-detail-title">Client</div>
+      <button class="modal-close" onclick="closeClientDetail()">×</button>
+    </div>
+    <div id="client-detail-summary" class="finance-meta"></div>
+    <div class="msec" style="margin-top:18px">
+      <div class="msec-title">Financial Documents</div>
+      <div id="client-finance-status" class="finance-status">Loading financial records from SharePoint…</div>
+      <div id="client-finance-list" class="finance-list"></div>
+      <div id="client-invoice-association" style="display:none;margin-top:18px">
+        <div class="finance-meta">Associate an existing unlinked invoice with this client. Review the invoice details before confirming; matching names are not linked automatically.</div>
+        <div class="finance-association">
+          <div><label for="unlinked-invoice-select">Unlinked invoice</label><select id="unlinked-invoice-select"><option value="">Loading invoices…</option></select></div>
+          <button class="btn btn-outline" id="associate-invoice-btn" onclick="associateSelectedInvoice()">Associate invoice</button>
+        </div>
+      </div>
+    </div>
+    <div class="msec">
+      <div class="msec-title">Salesline Lead Documents</div>
+      <div id="client-salesline-classification" class="finance-meta">Classification: —</div>
+      <div id="client-salesline-documents" class="finance-list"><div class="finance-meta">Loading lead documents from SharePoint…</div></div>
+    </div>
+    <div class="modal-footer"><button class="btn btn-outline" onclick="closeClientDetail()">Close</button></div>
+  </div>
+</div>
+
 <div class="overlay" id="add-modal">
   <div class="modal">
     <div class="modal-header">
@@ -264,6 +309,21 @@ textarea{resize:vertical;min-height:55px;}
       </div>
     </div>
     <div class="msec">
+      <div class="msec-title">Salesline Lead & Proposal</div>
+      <label for="f-lead-classification">Lead classification</label>
+      <select id="f-lead-classification">
+        <option value="">Unclassified</option>
+        <option value="Proposal">Proposal</option>
+        <option value="Negotiation">Negotiation</option>
+        <option value="Won">Won</option>
+        <option value="Lost">Lost</option>
+      </select>
+      <div id="lead-documents" class="finance-list"><div class="finance-meta">Save the lead to load associated proposal documents.</div></div>
+      <label for="f-salesline-pdf">Proposal or related PDF</label>
+      <input type="file" id="f-salesline-pdf" accept="application/pdf,.pdf">
+      <div id="salesline-folder-status" class="finance-meta">Salesline folder configuration is checked when a PDF is uploaded.</div>
+    </div>
+    <div class="msec">
       <div class="msec-title">Notes</div>
       <textarea id="f-notes" rows="3" placeholder="Additional notes..."></textarea>
     </div>
@@ -285,6 +345,11 @@ const PROJECT_URL = `${SITE}/Lists/APS%20PROJECT%20REGISTRY/AllItems.aspx`;
 
 let clients = [];
 let editingId = null;
+let viewingClientId = null;
+let invoiceItemEntityType = '';
+let clientInvoiceRows = [];
+// Set only after an authorized owner confirms the existing Salesline folder's server-relative URL.
+const SALESLINE_FOLDER_SERVER_RELATIVE_URL='';
 
 function setSyncStatus(type, msg) {
   const bar = document.getElementById('sync-bar');
@@ -295,6 +360,7 @@ function setSyncStatus(type, msg) {
 
 function fmt(n){ return (parseFloat(n)||0).toLocaleString('en-KE'); }
 function fmtDate(d){ if(!d) return '—'; try{ return new Date(d).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}); }catch(e){ return d; } }
+function escHtml(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function getBadgeClass(s){ return {Lead:'badge-lead',Warm:'badge-warm',Active:'badge-active',Completed:'badge-completed',Dormant:'badge-dormant'}[s]||'badge-lead'; }
 function getTypeBadge(t){ return {Vehicle:'badge-vehicle',Project:'badge-project',Both:'badge-both'}[t]||'badge-vehicle'; }
 function getAvatar(name,type){
@@ -312,7 +378,7 @@ async function spFetch(url, opts={}) {
   };
   const res = await fetch(url, { credentials: 'include', ...opts, headers });
   if (!res.ok) throw new Error(`SP Error ${res.status}: ${await res.text()}`);
-  return res.json();
+  return res.status===204?null:res.json();
 }
 
 async function getFormDigest() {
@@ -320,14 +386,234 @@ async function getFormDigest() {
   return r.d.GetContextWebInformation.FormDigestValue;
 }
 
+async function getAllPages(url) {
+  const rows=[];let next=url;const seen=new Set();
+  while(next){if(seen.has(next))throw new Error('SharePoint returned a repeated pagination URL.');seen.add(next);const page=await spFetch(next);rows.push(...(page.d?.results||[]));next=page.d?.__next||'';}
+  return rows;
+}
+
+function parseInvoicePayload(record){try{return JSON.parse(record?.Payload||'{}');}catch(_){return {};}}
+function parseLeadDocuments(raw){if(Array.isArray(raw))return raw;try{const parsed=JSON.parse(raw||'[]');return Array.isArray(parsed)?parsed:[];}catch(_){return [];}}
+function parseLeadDocumentsStrict(raw){try{const parsed=JSON.parse(raw||'[]');if(!Array.isArray(parsed))throw new Error('LeadDocuments is not a JSON array.');return parsed;}catch(e){throw new Error(`Existing Salesline document metadata could not be read safely: ${e.message}`);}}
+function clientNameFromInvoice(record,payload=parseInvoicePayload(record)){return record.ClientName||payload.client?.name||payload.clientName||payload.client||'';}
+function invoiceListTotal(record){if(record?.Total===null||record?.Total===undefined||String(record.Total).trim()==='')return null;const value=Number(record.Total);return Number.isFinite(value)&&value>0?value:null;}
+function interpretInvoicePayment(payload,total){
+  const amount=Number(total);
+  if(!Number.isFinite(amount)||amount<=0)return{status:'Unknown / incomplete',amount:null,complete:false,reason:'Invoice total is missing or invalid.'};
+  if(!Array.isArray(payload?.paymentMethods))return{status:'Unknown / incomplete',amount:null,complete:false,reason:'Payment entries are missing or malformed.'};
+  let paid=0;
+  for(const entry of payload.paymentMethods){
+    if(!entry||!['number','string'].includes(typeof entry.amt)||String(entry.amt).trim()==='')return{status:'Unknown / incomplete',amount:null,complete:false,reason:'A payment entry has no valid numeric amount.'};
+    const value=Number(entry.amt);if(!Number.isFinite(value)||value<0)return{status:'Unknown / incomplete',amount:null,complete:false,reason:'A payment amount is invalid.'};paid+=value;if(!Number.isFinite(paid))return{status:'Unknown / incomplete',amount:null,complete:false,reason:'Payment amounts exceed the supported numeric range.'};
+  }
+  const status=paid===0?'Unpaid':paid>=amount?'Paid (recorded)': 'Partially paid (recorded)';
+  return{status,amount:paid,complete:true,reason:''};
+}
+function invoiceDateLabel(record,payload){return fmtDate(payload.date||record.Created);}
+function odataQuote(value){return String(value).replace(/'/g,"''");}
+function financeFileApi(serverRelativeUrl){return `${SITE}/_api/web/GetFileByServerRelativeUrl('${encodeURI(serverRelativeUrl.replace(/'/g,"''")).replace(/#/g,'%23')}')?$select=Name,ServerRelativeUrl,UniqueId,Length,TimeLastModified`;}
+
+async function loadInvoiceListType(){
+  const listUrl=`${SITE}/_api/web/lists/getbytitle('APS Invoices')`;
+  const list=(await spFetch(`${listUrl}?$select=ListItemEntityTypeFullName`)).d;
+  const fields=await getAllPages(`${listUrl}/fields?$select=InternalName,TypeAsString,Indexed&$filter=InternalName eq 'ClientRecordId'&$top=100`);
+  const field=fields.find(f=>f.InternalName==='ClientRecordId');
+  if(!field||field.TypeAsString!=='Text'||!field.Indexed)throw new Error('SharePoint setup required: add APS Invoices.ClientRecordId as an indexed Single line of text column, as documented in SHAREPOINT_SETUP.md.');
+  invoiceItemEntityType=list.ListItemEntityTypeFullName;
+}
+
+function configuredSaleslineFolder(){
+  const path=String(SALESLINE_FOLDER_SERVER_RELATIVE_URL||'').trim().replace(/\/$/,'');
+  if(!path)throw new Error('Salesline SharePoint folder is not configured. Ask a SharePoint owner to confirm the existing Salesline folder and set SALESLINE_FOLDER_SERVER_RELATIVE_URL in the CRM. See SHAREPOINT_SETUP.md.');
+  if(!path.startsWith('/sites/APSControlHub/')||path.includes('..')||/[?#\\]/.test(path))throw new Error('Salesline folder configuration is invalid. Use the confirmed server-relative folder path under /sites/APSControlHub/.');
+  return path;
+}
+function sanitizeLeadFilePart(value){return String(value||'document').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Za-z0-9._-]+/g,'-').replace(/^[.-]+|[.-]+$/g,'').slice(0,100)||'document';}
+function leadFileApi(serverRelativeUrl){return `${SITE}/_api/web/GetFileByServerRelativeUrl('${encodeURI(serverRelativeUrl.replace(/'/g,"''")).replace(/#/g,'%23')}')`;}
+async function leadFileMetadata(serverRelativeUrl){try{return (await spFetch(`${leadFileApi(serverRelativeUrl)}?$select=Name,ServerRelativeUrl,UniqueId,Length,TimeLastModified`)).d;}catch(e){if(/SP Error 404/.test(e.message))return null;throw e;}}
+async function downloadLeadFile(serverRelativeUrl){const r=await fetch(`${leadFileApi(serverRelativeUrl)}/$value`,{credentials:'include',headers:{Accept:'application/pdf'}});if(!r.ok)throw new Error(`SharePoint file read failed (${r.status}): ${await r.text()}`);return r.blob();}
+async function sameLeadFile(a,b){if(a.size!==b.size)return false;const [x,y]=await Promise.all([a.arrayBuffer(),b.arrayBuffer()]);const aa=new Uint8Array(x),bb=new Uint8Array(y);return aa.every((v,i)=>v===bb[i]);}
+async function leadListEntityType(){return (await spFetch(`${SITE}/_api/web/lists/getbytitle('${encodeURIComponent(LIST)}')?$select=ListItemEntityTypeFullName`)).d.ListItemEntityTypeFullName;}
+async function getLeadDocumentArray(id){const row=(await spFetch(`${API}(${id})?$select=Id,LeadDocuments`)).d;return parseLeadDocumentsStrict(row.LeadDocuments);}
+async function saveLeadDocumentMetadata(id,doc){
+  let saved=null,verified=[];
+  for(let attempt=0;attempt<3;attempt++){
+    const current=(await spFetch(`${API}(${id})?$select=Id,LeadDocuments`)).d,etag=current.__metadata?.etag;
+    if(!etag)throw new Error('SharePoint did not return a lead version token; document metadata was not changed.');
+    const docs=parseLeadDocumentsStrict(current.LeadDocuments),index=docs.findIndex(d=>d.fileName===doc.fileName);
+    if(index<0)docs.push(doc);else docs[index]={...docs[index],...doc};
+    try{
+      await spFetch(`${API}(${id})`,{method:'POST',headers:{'X-RequestDigest':await getFormDigest(),'X-HTTP-Method':'MERGE','IF-MATCH':etag},body:JSON.stringify({__metadata:{type:await leadListEntityType()},LeadDocuments:JSON.stringify(docs)})});
+    }catch(e){if(/SP Error 412/.test(e.message)&&attempt<2)continue;throw e;}
+    verified=await getLeadDocumentArray(id);saved=verified.find(d=>d.fileName===doc.fileName);
+    if(!saved||saved.uploadStatus!==doc.uploadStatus||(doc.uploadStatus==='uploaded'&&saved.documentUrl!==doc.documentUrl))throw new Error('Salesline document metadata update could not be verified in SharePoint.');
+    break;
+  }
+  if(!saved)throw new Error('Salesline document metadata changed concurrently three times. Refresh the lead and retry.');
+  const client=clients.find(c=>String(c.id)===String(id));if(client)client.leadDocuments=verified;
+  return saved;
+}
+
+async function verifyLeadDocument(doc){
+  if(doc.uploadStatus==='failed')return {status:`PDF upload failed${doc.lastError?`: ${doc.lastError}`:''}.`,url:'',error:true};
+  if(doc.uploadStatus==='pending'||doc.uploadStatus==='uploading')return {status:'PDF upload pending; select the same file to retry.',url:''};
+  if(doc.uploadStatus!=='uploaded'||!doc.documentUrl)return {status:'No verified SharePoint document is associated.',url:'',error:true};
+  try{
+    const url=new URL(doc.documentUrl,SITE),base=new URL(SITE);
+    if(url.origin!==base.origin||!url.pathname.startsWith('/sites/APSControlHub/'))throw new Error('Stored URL is outside the APS Control Hub site.');
+    const meta=(await spFetch(`${leadFileApi(url.pathname)}?$select=Name,ServerRelativeUrl,UniqueId,Length`)).d;
+    if(!meta?.ServerRelativeUrl)throw new Error('SharePoint returned no file metadata.');
+    if(doc.uniqueId&&String(doc.uniqueId).replace(/[{}]/g,'').toLowerCase()!==String(meta.UniqueId||'').replace(/[{}]/g,'').toLowerCase())throw new Error('Stored SharePoint file identifier does not match.');
+    return {status:'PDF uploaded and verified.',url:`${base.origin}${meta.ServerRelativeUrl}`};
+  }catch(e){return {status:`PDF unavailable (${e.message}).`,url:'',error:true};}
+}
+
+async function renderLeadDocuments(client){
+  const el=document.getElementById('lead-documents');if(!el)return;
+  const docs=client?.leadDocuments||[];if(!client?.id){el.innerHTML='<div class="finance-meta">Save the lead to load associated proposal documents.</div>';return;}
+  if(!docs.length){el.innerHTML='<div class="finance-meta">No proposal documents associated with this lead.</div>';return;}
+  const verified=await Promise.all(docs.map(async d=>({doc:d,result:await verifyLeadDocument(d)})));
+  el.innerHTML=verified.map(({doc,result})=>`<div class="finance-card"><div class="finance-title">${escHtml(doc.originalFileName||doc.fileName||'Proposal PDF')}</div><div class="finance-meta">Classification: ${escHtml(doc.classification||client.leadClassification||'Unclassified')} · Updated: ${escHtml(fmtDate(doc.updatedAt||doc.createdAt))}</div><div class="finance-status${result.error?' error':''}">${escHtml(result.status)}</div>${result.url?`<a class="finance-link" target="_blank" rel="noopener noreferrer" href="${escHtml(result.url)}">Open PDF ↗</a>`:''}</div>`).join('');
+}
+
+async function uploadLeadPdf(clientId,file){
+  const client=clients.find(c=>String(c.id)===String(clientId));if(!client)throw new Error('Saved lead was not found. Refresh the CRM and retry.');
+  if(!file||!(/\.pdf$/i.test(file.name)||file.type==='application/pdf'))throw new Error('Choose a PDF file.');
+  const signature=await file.slice(0,5).text();if(signature!=='%PDF-')throw new Error('The selected file does not have a PDF signature.');
+  const fileName=`lead-${sanitizeLeadFilePart(client.id)}-${sanitizeLeadFilePart(file.name)}`;
+  const baseDoc={fileName,originalFileName:file.name,leadItemId:String(client.id),classification:document.getElementById('f-lead-classification').value||client.leadClassification||'',size:file.size,createdAt:null,updatedAt:new Date().toISOString()};
+  let oldDocs=await getLeadDocumentArray(clientId),oldDoc=oldDocs.find(d=>d.fileName===fileName)||null;
+  baseDoc.createdAt=oldDoc?.createdAt||baseDoc.updatedAt;
+  try{
+    const folder=configuredSaleslineFolder();
+    const folderInfo=(await spFetch(`${SITE}/_api/web/GetFolderByServerRelativeUrl('${encodeURI(folder.replace(/'/g,"''"))}')?$select=Name,ServerRelativeUrl`)).d;
+    if(!folderInfo?.ServerRelativeUrl)throw new Error('Configured Salesline folder could not be verified in SharePoint.');
+    const serverRelativeUrl=`${folder.replace(/\/$/,'')}/${fileName}`;
+    let meta=await leadFileMetadata(serverRelativeUrl);
+    if(meta){const current=await downloadLeadFile(serverRelativeUrl);if(!await sameLeadFile(file,current))throw new Error(`A different PDF already exists as ${fileName}. It was not overwritten; rename the new PDF to upload it separately.`);}
+    else{
+      await saveLeadDocumentMetadata(clientId,{...(oldDoc||{}),...baseDoc,uploadStatus:'uploading'});
+      const addUrl=`${SITE}/_api/web/GetFolderByServerRelativeUrl('${encodeURI(folder.replace(/'/g,"''"))}')/Files/add(url='${encodeURIComponent(fileName)}',overwrite=false)`;
+      try{await spFetch(addUrl,{method:'POST',headers:{'X-RequestDigest':await getFormDigest(),'Content-Type':'application/pdf'},body:file});}
+      catch(uploadError){meta=await leadFileMetadata(serverRelativeUrl);if(!meta)throw uploadError;const current=await downloadLeadFile(serverRelativeUrl);if(!await sameLeadFile(file,current))throw uploadError;}
+    }
+    meta=await leadFileMetadata(serverRelativeUrl);if(!meta)throw new Error('SharePoint did not return the uploaded PDF metadata.');
+    if(Number(meta.Length)!==file.size)throw new Error('Uploaded PDF size verification failed.');
+    const stored=await downloadLeadFile(serverRelativeUrl);if(!await sameLeadFile(file,stored))throw new Error('Uploaded PDF content verification failed.');
+    const doc={...(oldDoc||{}),...baseDoc,documentUrl:`${new URL(SITE).origin}${meta.ServerRelativeUrl||serverRelativeUrl}`,uniqueId:meta.UniqueId||null,uploadedAt:new Date().toISOString(),uploadStatus:'uploaded',lastError:null};
+    await saveLeadDocumentMetadata(clientId,doc);document.getElementById('salesline-folder-status').textContent=`PDF uploaded and verified: ${fileName}`;return doc;
+  }catch(e){
+    if(!/different PDF already exists/.test(e.message)){
+      const failed={...(oldDoc||{}),...baseDoc,uploadStatus:'failed',lastError:e.message,failedAt:new Date().toISOString()};
+      try{await saveLeadDocumentMetadata(clientId,failed);}catch(metaError){e=new Error(`${e.message} The lead remains saved, but retry status could not be recorded: ${metaError.message}`);}
+    }
+    const status=document.getElementById('salesline-folder-status');if(status)status.textContent=`Lead is saved; PDF upload failed: ${e.message}`;
+    throw e;
+  }
+}
+
+async function loadClientInvoices(clientId){
+  await loadInvoiceListType();
+  const invoicesUrl=`${SITE}/_api/web/lists/getbytitle('APS Invoices')/items`;
+  const fields='Id,Title,ClientRecordId,InvoiceNumber,ClientName,Total,Payload,Created';
+  const linked=encodeURIComponent(`ClientRecordId eq '${odataQuote(clientId)}'`),unlinked=encodeURIComponent('ClientRecordId eq null');
+  const [associated,available]=await Promise.all([getAllPages(`${invoicesUrl}?$select=${fields}&$filter=${linked}&$top=500&$orderby=Created desc`),getAllPages(`${invoicesUrl}?$select=${fields}&$filter=${unlinked}&$top=500&$orderby=Created desc`)]);
+  return [...associated,...available.filter(r=>!String(r.ClientRecordId||'').trim())];
+}
+
+async function verifyInvoiceDocument(record,payload){
+  const doc=payload.document||{};
+  if(doc.uploadStatus==='failed')return {status:'Invoice saved; PDF upload failed.',url:''};
+  if(doc.uploadStatus==='pending'||doc.uploadStatus==='uploading')return {status:'Invoice saved; PDF upload pending.',url:''};
+  if(doc.uploadStatus!=='uploaded'||!doc.documentUrl)return {status:'Invoice with no associated document.',url:''};
+  try{
+    const fileUrl=new URL(doc.documentUrl,SITE),siteUrl=new URL(SITE);
+    if(fileUrl.origin!==siteUrl.origin||!fileUrl.pathname.startsWith('/sites/APSControlHub/'))throw new Error('Document URL is outside the APS Control Hub site.');
+    const metadata=(await spFetch(financeFileApi(fileUrl.pathname))).d;
+    if(!metadata?.ServerRelativeUrl)throw new Error('SharePoint did not return file metadata.');
+    if(doc.uniqueId&&metadata.UniqueId&&String(doc.uniqueId).replace(/[{}]/g,'').toLowerCase()!==String(metadata.UniqueId).replace(/[{}]/g,'').toLowerCase())throw new Error('The stored document identifier does not match this file.');
+    return {status:'Invoice saved; PDF uploaded and verified.',url:`${siteUrl.origin}${metadata.ServerRelativeUrl}`};
+  }catch(e){return {status:`Invoice PDF is recorded but unavailable (${e.message}).`,url:'',error:true};}
+}
+
+async function viewClient(id){
+  const client=clients.find(c=>String(c.id)===String(id));if(!client)return;
+  viewingClientId=String(client.id);
+  document.getElementById('client-detail-title').textContent=client.name||'Client';
+  document.getElementById('client-detail-summary').textContent=[client.company,client.phone,client.email].filter(Boolean).join(' · ')||`SharePoint client item ${client.id}`;
+  document.getElementById('client-finance-status').textContent='Loading financial records from SharePoint…';
+  document.getElementById('client-finance-status').className='finance-status';
+  document.getElementById('client-finance-list').innerHTML='';
+  document.getElementById('client-salesline-classification').textContent=`Classification: ${client.leadClassification||'Unclassified'}`;
+  document.getElementById('client-salesline-documents').innerHTML='<div class="finance-meta">Loading lead documents from SharePoint…</div>';
+  document.getElementById('client-invoice-association').style.display='none';
+  document.getElementById('client-detail-modal').classList.add('open');
+  try{
+    clientInvoiceRows=await loadClientInvoices(client.id);
+    await renderClientInvoices(client);
+    await renderClientSaleslineDocuments(client);
+  }catch(e){document.getElementById('client-finance-status').textContent=e.message;document.getElementById('client-finance-status').className='finance-status error';}
+}
+
+async function renderClientSaleslineDocuments(client){
+  const el=document.getElementById('client-salesline-documents'),docs=client.leadDocuments||[];
+  document.getElementById('client-salesline-classification').textContent=`Classification: ${client.leadClassification||'Unclassified'}`;
+  if(!docs.length){el.innerHTML='<div class="finance-meta">No proposal documents associated with this lead.</div>';return;}
+  const results=await Promise.all(docs.map(async doc=>({doc,result:await verifyLeadDocument(doc)})));
+  el.innerHTML=results.map(({doc,result})=>`<div class="finance-card"><div class="finance-title">${escHtml(doc.originalFileName||doc.fileName||'Proposal PDF')}</div><div class="finance-meta">Updated: ${escHtml(fmtDate(doc.updatedAt||doc.createdAt))} · ${escHtml(doc.classification||client.leadClassification||'Unclassified')}</div><div class="finance-status${result.error?' error':''}">${escHtml(result.status)}</div>${result.url?`<a class="finance-link" href="${escHtml(result.url)}" target="_blank" rel="noopener noreferrer">Open PDF ↗</a>`:''}</div>`).join('');
+}
+
+async function renderClientInvoices(client){
+  const list=document.getElementById('client-finance-list');list.innerHTML='';
+  const associated=clientInvoiceRows.filter(r=>String(r.ClientRecordId||'')===String(client.id));
+  const unlinked=clientInvoiceRows.filter(r=>!String(r.ClientRecordId||'').trim());
+  const status=document.getElementById('client-finance-status');status.className='finance-status';
+  status.textContent=associated.length?`${associated.length} invoice${associated.length===1?'':'s'} associated with this client.`:'No invoices are associated with this client yet.';
+  const docs=await Promise.all(associated.map(async record=>{const payload=parseInvoicePayload(record);return {record,payload,document:await verifyInvoiceDocument(record,payload)};}));
+  if(!associated.length){list.innerHTML='<div class="finance-card finance-meta">No associated invoices found.</div>';}
+  for(const {record,payload,document} of docs){
+    const number=record.InvoiceNumber||record.Title||`Invoice ${record.Id}`,total=invoiceListTotal(record),payment=interpretInvoicePayment(payload,total),totalLabel=total===null?'Unknown / incomplete':fmt(total);
+    const article=document.error?'finance-status error':'finance-status';
+    const link=document.url?`<a class="finance-link" href="${escHtml(document.url)}" target="_blank" rel="noopener noreferrer">Open invoice PDF ↗</a>`:'';
+    list.insertAdjacentHTML('beforeend',`<div class="finance-card"><div class="finance-card-head"><div class="finance-title">${escHtml(number)}</div><div class="finance-meta">KES ${escHtml(totalLabel)}</div></div><div class="finance-meta">Date: ${escHtml(invoiceDateLabel(record,payload))} · Payment record: ${escHtml(payment.status)}</div><div class="${article}">${escHtml(document.status)}</div>${link}</div>`);
+  }
+  const association=document.getElementById('client-invoice-association'),select=document.getElementById('unlinked-invoice-select');
+  association.style.display='';
+  select.innerHTML=unlinked.length?'<option value="">Choose an unlinked invoice…</option>'+unlinked.map(r=>{const p=parseInvoicePayload(r),total=invoiceListTotal(r),label=`${r.InvoiceNumber||r.Title||p.invoiceNo||`Invoice ${r.Id}`} · ${clientNameFromInvoice(r,p)||'Client name unavailable'} · KES ${total===null?'Unknown / incomplete':fmt(total)}`;return `<option value="${escHtml(r.Id)}">${escHtml(label)}</option>`;}).join(''):'<option value="">No unlinked invoices</option>';
+  document.getElementById('associate-invoice-btn').disabled=!unlinked.length;
+}
+
+async function associateSelectedInvoice(){
+  const client=clients.find(c=>String(c.id)===String(viewingClientId)),id=document.getElementById('unlinked-invoice-select').value;
+  if(!client||!id){alert('Select an unlinked invoice first.');return;}
+  const invoice=clientInvoiceRows.find(r=>String(r.Id)===String(id));if(!invoice||String(invoice.ClientRecordId||'').trim()){alert('This invoice is no longer unlinked. Refresh the client record and try again.');return;}
+  const label=invoice.InvoiceNumber||invoice.Title||`Invoice ${invoice.Id}`;
+  if(!confirm(`Associate invoice ${label} with ${client.name} (CRM item ${client.id})? Confirm the invoice details identify this client. This does not change the invoice payload or document.`))return;
+  const button=document.getElementById('associate-invoice-btn');button.disabled=true;
+  try{
+    const digest=await getFormDigest(),api=`${SITE}/_api/web/lists/getbytitle('APS Invoices')/items(${invoice.Id})`;
+    const current=(await spFetch(`${api}?$select=Id,ClientRecordId`)).d;
+    if(String(current.ClientRecordId||'').trim())throw new Error('Another employee has already associated this invoice. Refresh the client record.');
+    const etag=current.__metadata?.etag;if(!etag)throw new Error('SharePoint did not return an invoice version token; association was not changed.');
+    await spFetch(api,{method:'POST',headers:{'X-RequestDigest':digest,'X-HTTP-Method':'MERGE','IF-MATCH':etag},body:JSON.stringify({__metadata:{type:invoiceItemEntityType},ClientRecordId:String(client.id)})});
+    const verified=(await spFetch(`${api}?$select=Id,ClientRecordId`)).d;
+    if(String(verified.ClientRecordId||'')!==String(client.id))throw new Error('SharePoint accepted the update but the client association could not be verified. Refresh before retrying.');
+    invoice.ClientRecordId=String(client.id);
+    await renderClientInvoices(client);
+  }catch(e){document.getElementById('client-finance-status').textContent=`Invoice association failed: ${e.message}`;document.getElementById('client-finance-status').className='finance-status error';}
+  finally{button.disabled=false;}
+}
+
+function closeClientDetail(){document.getElementById('client-detail-modal').classList.remove('open');viewingClientId=null;clientInvoiceRows=[];}
+
 // LOAD
 async function loadClients() {
   setSyncStatus('', 'Syncing with SharePoint...');
   try {
-    const r = await spFetch(
-      `${API}?$select=Id,Title,Phone,Email,Company,ClientType,Status,Vehicle,ServiceRequested,Technician,JobID,ProjectName,ServicePeriod,Revenue,AmountPaid,LastContact,FollowUpDate,Notes,Created&$orderby=Created desc&$top=500`
+    const rows = await getAllPages(
+      `${API}?$select=Id,Title,Phone,Email,Company,ClientType,Status,Vehicle,ServiceRequested,Technician,JobID,ProjectName,ServicePeriod,Revenue,AmountPaid,LastContact,FollowUpDate,Notes,LeadClassification,LeadDocuments,Created&$orderby=Created desc&$top=500`
     );
-    clients = (r.d.results||[]).map(i=>({
+    clients = rows.map(i=>({
       id: i.Id,
       name: i.Title||'',
       phone: i.Phone||'',
@@ -346,6 +632,8 @@ async function loadClients() {
       lastcontact: i.LastContact ? i.LastContact.split('T')[0] : '',
       followup: i.FollowUpDate ? i.FollowUpDate.split('T')[0] : '',
       notes: i.Notes||'',
+      leadClassification: i.LeadClassification||'',
+      leadDocuments: parseLeadDocuments(i.LeadDocuments),
       created: i.Created,
     }));
     setSyncStatus('success', `Synced · ${clients.length} client${clients.length!==1?'s':''} · ${new Date().toLocaleTimeString()}`);
@@ -361,6 +649,7 @@ async function loadClients() {
 async function saveClient() {
   const name = document.getElementById('f-name').value.trim();
   if(!name){ alert('Client name is required'); return; }
+  const selectedFile=document.getElementById('f-salesline-pdf').files?.[0]||null;
 
   const saveBtn = document.getElementById('save-btn');
   saveBtn.innerHTML = '<span class="saving-spinner"></span>Saving...';
@@ -385,22 +674,41 @@ async function saveClient() {
     LastContact: document.getElementById('f-lastcontact').value||null,
     FollowUpDate: document.getElementById('f-followup').value||null,
     Notes: document.getElementById('f-notes').value||null,
+    LeadClassification: document.getElementById('f-lead-classification').value||null,
   };
 
   try {
     const digest = await getFormDigest();
+    let savedId=editingId;
     if(editingId) {
+      const current=(await spFetch(`${API}(${editingId})?$select=Id,LeadDocuments`)).d;
+      const etag=current.__metadata?.etag;if(!etag)throw new Error('SharePoint did not return a lead version token; lead changes were not saved.');
+      const docs=parseLeadDocumentsStrict(current.LeadDocuments).map(doc=>({...doc,classification:payload.LeadClassification||''}));
+      payload.LeadDocuments=JSON.stringify(docs);
       await spFetch(`${API}(${editingId})`, {
         method: 'POST',
-        headers: { 'X-RequestDigest': digest, 'X-HTTP-Method': 'MERGE', 'IF-MATCH': '*' },
+        headers: { 'X-RequestDigest': digest, 'X-HTTP-Method': 'MERGE', 'IF-MATCH': etag },
         body: JSON.stringify(payload)
       });
     } else {
-      await spFetch(API, {
+      payload.LeadDocuments='[]';
+      const created=await spFetch(API, {
         method: 'POST',
         headers: { 'X-RequestDigest': digest },
         body: JSON.stringify(payload)
       });
+      savedId=created?.d?.Id||null;
+    }
+    if(selectedFile){
+      if(!savedId){
+        await loadClients();
+        throw new Error('The lead save response did not include its SharePoint item ID. The lead may have been saved; refresh and edit that existing record before trying again.');
+      }
+      await loadClients();
+      if(!clients.some(c=>String(c.id)===String(savedId)))throw new Error(`Lead ${savedId} was saved, but could not be reloaded. Refresh the CRM and retry the PDF from that lead; do not create the lead again.`);
+      editingId=Number(savedId);document.getElementById('modal-title').textContent='Edit Client';document.getElementById('delete-btn').style.display='';
+      try{await uploadLeadPdf(savedId,selectedFile);document.getElementById('f-salesline-pdf').value='';}
+      catch(uploadError){await loadClients();const fresh=clients.find(c=>String(c.id)===String(savedId));if(fresh)await renderLeadDocuments(fresh);alert(`Lead ${savedId} is saved. Its PDF upload failed: ${uploadError.message}. The lead was not recreated; reselect the same PDF and use Save to SharePoint to retry.`);return;}
     }
     closeModal();
     await loadClients();
@@ -435,11 +743,12 @@ function renderTable() {
   const search = document.getElementById('search-input').value.toLowerCase();
   const fStatus = document.getElementById('filter-status').value;
   const fType = document.getElementById('filter-type').value;
+  const fLeadClassification = document.getElementById('filter-lead-classification').value;
   const sort = document.getElementById('sort-by').value;
 
   let filtered = clients.filter(c => {
     const ms = !search || [c.name,c.company,c.phone,c.email,c.project,c.vehicle].some(v=>(v||'').toLowerCase().includes(search));
-    return ms && (!fStatus||c.status===fStatus) && (!fType||c.type===fType);
+    return ms && (!fStatus||c.status===fStatus) && (!fType||c.type===fType) && (!fLeadClassification||c.leadClassification===fLeadClassification);
   });
 
   if(sort==='name') filtered.sort((a,b)=>(a.name||'').localeCompare(b.name||''));
@@ -464,10 +773,12 @@ function renderTable() {
       <td><span class="badge ${getTypeBadge(c.type)}">${c.type||'—'}</span></td>
       <td><span class="badge ${getBadgeClass(c.status)}">${c.status||'—'}</span></td>
       <td style="color:var(--muted);max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${c.project||c.vehicle||'—'}</td>
+      <td>${escHtml(c.leadClassification||'—')}</td>
       <td style="font-weight:600;color:var(--active)">${c.revenue?'KES '+fmt(c.revenue):'—'}</td>
       <td style="font-size:11px;color:var(--muted)">${fmtDate(c.lastcontact)}</td>
       <td onclick="event.stopPropagation()">
         <div class="action-btns">
+          <button class="action-btn ab-view" onclick="viewClient(${c.id})">View</button>
           <button class="action-btn ab-edit" onclick="openEditModal(${c.id})">Edit</button>
           <button class="action-btn ab-del" onclick="quickDelete(${c.id})">×</button>
         </div>
@@ -490,6 +801,9 @@ function openAddModal() {
   document.getElementById('modal-title').textContent = 'Add New Client';
   document.getElementById('delete-btn').style.display = 'none';
   ['f-name','f-company','f-phone','f-email','f-vehicle','f-service','f-tech','f-jobid','f-project','f-period','f-revenue','f-paid','f-lastcontact','f-followup','f-notes'].forEach(id=>{ const el=document.getElementById(id); if(el) el.value=''; });
+  document.getElementById('f-lead-classification').value='';document.getElementById('f-salesline-pdf').value='';
+  document.getElementById('salesline-folder-status').textContent='Salesline folder configuration is checked when a PDF is uploaded.';
+  document.getElementById('lead-documents').innerHTML='<div class="finance-meta">Save the lead to load associated proposal documents.</div>';
   document.getElementById('f-type').value='Vehicle';
   document.getElementById('f-status').value='Lead';
   document.getElementById('add-modal').classList.add('open');
@@ -518,7 +832,11 @@ function openEditModal(id) {
   document.getElementById('f-lastcontact').value = c.lastcontact||'';
   document.getElementById('f-followup').value = c.followup||'';
   document.getElementById('f-notes').value = c.notes||'';
+  document.getElementById('f-lead-classification').value=c.leadClassification||'';
+  document.getElementById('f-salesline-pdf').value='';
+  document.getElementById('salesline-folder-status').textContent='Choose a PDF to add it to this lead; existing documents will be retained.';
   document.getElementById('add-modal').classList.add('open');
+  renderLeadDocuments(c);
 }
 
 async function quickDelete(id) {
@@ -535,8 +853,8 @@ function closeModal() {
 
 function exportCSV() {
   if(!clients.length){ alert('No clients to export'); return; }
-  const headers = ['Name','Company','Phone','Email','Type','Status','Vehicle','Service','Project','Revenue','Paid','Last Contact','Notes'];
-  const rows = clients.map(c=>[c.name,c.company,c.phone,c.email,c.type,c.status,c.vehicle,c.service,c.project,c.revenue,c.paid,c.lastcontact,c.notes].map(v=>`"${(v||'').toString().replace(/"/g,'""')}"`).join(','));
+  const headers = ['Name','Company','Phone','Email','Type','Status','Lead Classification','Proposal Documents','Vehicle','Service','Project','Revenue','Paid','Last Contact','Notes'];
+  const rows = clients.map(c=>[c.name,c.company,c.phone,c.email,c.type,c.status,c.leadClassification,(c.leadDocuments||[]).length,c.vehicle,c.service,c.project,c.revenue,c.paid,c.lastcontact,c.notes].map(v=>`"${(v||'').toString().replace(/"/g,'""')}"`).join(','));
   const csv = [headers.join(','),...rows].join('\n');
   const a = document.createElement('a');
   a.href = 'data:text/csv;charset=utf-8,'+encodeURIComponent(csv);
